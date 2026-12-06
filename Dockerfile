@@ -24,5 +24,6 @@ CMD ["run", "--mcp.command", "python -m imap_mcp.server", "--health.listen-addr"
 
 FROM runtime AS test
 COPY tests/ ./tests/
+COPY install.sh compose.yaml ./
 ENTRYPOINT ["python", "-m", "pytest"]
 CMD ["-q", "-p", "no:cacheprovider"]

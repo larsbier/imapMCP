@@ -3,6 +3,8 @@
 !Dockerfile
 !pyproject.toml
 !requirements-tested.txt
+!install.sh
+!compose.yaml
 !src/
 !src/**
 !tests/

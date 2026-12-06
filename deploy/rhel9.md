@@ -11,59 +11,47 @@ Voraussetzungen: Docker Engine mit Compose v2 auf dem Zielhost, ausgehendes HTTP
 - Separaten eingeschränkten Runtime-API-Key für den Tunnel erstellen. Kein Admin-Key im Container. Tunnel-ID aufbewahren; Zugangsdaten ausschließlich lokal eingeben, nicht in diesen Chat senden.
 - Dieses MVP verwendet genau ein IMAP-Konto. Zugriff auf das Plugin nur den dafür berechtigten Personen geben. Workspace-Mitgliedschaft allein soll keine Freigabe privater Mails bedeuten. Kein individueller Postfach-Login und keine Benutzertrennung im MCP-Server implementiert.
 
-## 2. Projekt auf den Server übertragen und bauen
+## 2. Installation und Updates mit dem Skript
 
-Aus C:\Repos\ImapMCP nur Dockerfile, .dockerignore, compose.yaml, pyproject.toml, requirements-tested.txt, src/, tests/ und die Dokumentation übertragen, beispielsweise nach ~/ImapMCP. Kein .venv, keine lokalen Konfigurationsdateien oder Secrets kopieren. Der Build braucht noch keine Zugangsdaten.
+Im ausgecheckten Repository auf dem RHEL-Server ausführen:
 
 ```bash
 cd ~/ImapMCP
-docker version
-docker compose version
-docker compose build imap-mcp
+git pull --ff-only
+./install.sh
+```
+
+Den Pfad bei Bedarf an den eigenen Checkout anpassen. Alternativ ist `bash install.sh` möglich. Docker Engine muss laufen und der aufrufende Benutzer darauf zugreifen dürfen. Das Skript installiert Docker oder Systempakete nicht automatisch. Benötigt wird eine aktuelle Compose-v2-Version mit `up --wait --wait-timeout` (auch Compose v5 ist geeignet).
+
+Das Skript fragt IMAP-Hostname, IMAPS-Port (Standard 993), Benutzername, App-Passwort, Timeout (Standard 20 Sekunden), Tunnel-ID und eingeschränkten OpenAI-Runtime-Key ab. Passwort und API-Key werden verdeckt eingegeben. Es prüft die Eingaben, validiert Compose, baut das Image und führt die Tunnel-Diagnose aus. Erst danach startet es den Dienst über Compose und wartet bis zu 180 Sekunden auf den erfolgreichen Healthcheck. Bei Fehlern endet es mit einem Fehlerstatus; es setzt die bestehende Konfiguration nicht automatisch zurück.
+
+Keine `.env`- oder sonstige Secret-Datei wird angelegt, vorhandene `.env`-Dateien werden nicht geladen oder verändert. Werte liegen nur in der Skriptumgebung und werden von Compose an Docker übergeben. Docker speichert die Container-Umgebung in seinen administrativ lesbaren Metadaten; Host-Administratoren und Benutzer mit Docker-Zugriff können die Werte lesen. Das ist kein Secret-Vault. Ein Host-/Container-Neustart verwendet die gespeicherte Container-Konfiguration, ohne erneute Eingabe. Beim erneuten Installieren oder einer Konfigurationsänderung die Werte erneut eingeben; bereits gesetzte Prozessvariablen lassen sich mit Enter übernehmen.
+
+Auch für Updates `git pull --ff-only` und `./install.sh` ausführen. Docker stellt dem neu erstellten Container die gerade eingegebenen Werte bereit. Das Skript erstellt keinen Tunnel und kein Plugin auf OpenAI Platform bzw. in ChatGPT; diese müssen nach Abschnitt 1 bzw. 5 vorhanden sein oder eingerichtet werden.
+
+Der Runtime-Build verwendet explizit den offiziellen Tunnel-Client v0.0.22. Die Python-Abhängigkeiten sind in requirements-tested.txt erfasst; die Python-Basis folgt dem 3.14-slim-Tag. Vor dauerhaftem produktivem Betrieb Updates kontrolliert prüfen und die freigegebenen Basisimages ggf. zusätzlich auf Digests festlegen. Docker unterstützt grundsätzlich Linux amd64 und arm64, lokal geprüft wird amd64; kein ARM-/RHEL-Test zugesichert.
+
+## 3. Verwaltung über Compose
+
+```bash
+./install.sh status
+./install.sh logs
+./install.sh stop
+./install.sh restart
+```
+
+Diese Befehle fragen keine Zugangsdaten ab und verwalten ausschließlich den bestehenden Container per Compose. Für die reine Compose-Konfigurationsprüfung werden intern Platzhalter verwendet: `ps`, `logs`, `stop` und `restart` erstellen keinen Container und ändern dessen Umgebung nicht. Ein Neustart übernimmt daher keine geänderten Parameter; dafür erneut `./install.sh` ausführen. Logs vor dem Teilen lokal auf vertrauliche Angaben prüfen.
+
+Nach einem Neustart startet der Container über `unless-stopped`, sofern Docker selbst startet und der Container nicht zuvor bewusst gestoppt wurde. Ein Healthcheck allein startet einen ungesunden Container nicht neu. Kein `docker compose config` ohne `--quiet` mit gesetzten Secrets verwenden: es würde aufgelöste Werte ausgeben.
+
+## 4. Tests ohne echte Zugangsdaten
+
+```bash
 docker build --target test -t imap-mcp-test:local .
 docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,size=64m imap-mcp-test:local
 ```
 
-Der Runtime-Build verwendet explizit den offiziellen Tunnel-Client v0.0.22. Die Python-Abhängigkeiten sind in requirements-tested.txt erfasst; die Python-Basis folgt dem 3.14-slim-Tag. Vor dauerhaftem produktivem Betrieb Updates kontrolliert prüfen und die freigegebenen Basisimages ggf. zusätzlich auf Digests festlegen. Docker unterstützt grundsätzlich Linux amd64 und arm64, lokal geprüft wird amd64; kein ARM-/RHEL-Test zugesichert.
-
-## 3. Werte nur in der Shell setzen
-
-In einer Bash-Sitzung auf dem Server, ohne Shell-Tracing (`set -x`), ausführen:
-
-```bash
-export IMAP_HOST='imap.example.com'
-export IMAP_USERNAME='user@example.com'
-export IMAP_PORT='993'
-export IMAP_TIMEOUT='20'
-export CONTROL_PLANE_TUNNEL_ID='tunnel_HIER_DIE_TATSAECHLICHE_ID'
-read -rsp 'OpenAI Tunnel-Runtime-Key: ' CONTROL_PLANE_API_KEY
-printf '\n'
-export CONTROL_PLANE_API_KEY
-read -rsp 'IMAP-App-Passwort: ' IMAP_PASSWORD
-printf '\n'
-export IMAP_PASSWORD
-
-# Verhindert zusätzlich das automatische Laden einer lokalen .env durch Compose.
-export COMPOSE_DISABLE_ENV_FILE=1
-docker compose config --quiet
-```
-
-Kein `docker compose config` ohne `--quiet` verwenden: es würde aufgelöste Werte ausgeben. Docker übernimmt Umgebungsvariablen in seine Container-Metadaten. Host-Administratoren und Benutzer mit Docker-Zugriff können sie lesen; ein Neustart funktioniert damit auch ohne erneute Eingabe. Für die spätere Neuerstellung müssen die Variablen erneut sicher bereitgestellt werden. Dieses Verfahren schreibt keine Secret-Datei, ist aber kein Secret-Vault. Kein Docker-Socket im Container.
-
-## 4. Verbindung prüfen und starten
-
-```bash
-docker compose run --rm imap-mcp doctor \
-  --mcp.command 'python -m imap_mcp.server' \
-  --health.listen-addr 127.0.0.1:8080 --explain
-docker compose up -d imap-mcp
-docker compose ps
-docker compose exec imap-mcp python -c \
-  "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=3).close(); print('ready')"
-unset CONTROL_PLANE_API_KEY IMAP_PASSWORD
-```
-
-`doctor`/`readyz` ersetzen den abschließenden Tool-Test nicht. Nach einem Neustart startet der Container über `unless-stopped`, sofern Docker selbst startet; ein Healthcheck allein startet einen ungesunden Container nicht neu. Bei Fehlern zunächst `docker compose logs --tail=50 imap-mcp` lokal prüfen, Logs vor dem Teilen auf vertrauliche Angaben prüfen. Zum Stoppen ohne vorhandene Shell-Secrets: `docker stop <Containername-aus-docker-ps>`; anschließend bei Bedarf `docker start <Containername>`.
+Die Installer-Tests ersetzen Docker durch ein Testprogramm und prüfen Eingaben, unveränderte Sonderzeichen in Passwörtern, Abbruch, Fehler bei Build/Tunnelprüfung/Start, Arbeitsverzeichnisse mit Leerzeichen und Verwaltungsbefehle ohne erneute Eingabe. Ausschließlich synthetische Zugangsdaten. Das temporäre Testverzeichnis muss ausführbar sein, damit das simulierte Docker-Programm gestartet werden kann; der produktive Compose-Container behält `/tmp` mit `noexec`.
 
 ## 5. In ChatGPT verbinden
 
@@ -78,7 +66,7 @@ Erst `list_folders(limit=5)`, dann eine eng begrenzte Suche und einen Nachrichte
 Lokal verifiziert am 06.12.2026:
 
 - Linux-amd64-Image erfolgreich gebaut; offizieller Tunnel-Client v0.0.22 lässt sich darin ohne Root, mit schreibgeschütztem Dateisystem und entfernten Capabilities starten.
-- **38 Tests unter Linux/Python 3.14.10 bestanden** (2,16 Sekunden), einschließlich MCP-stdio-Unterprozess. Testlauf ohne Netzwerkzugriff. Auch unter Windows/Python 3.14.2 bestehen weiterhin alle 38 Tests.
+- **50 Tests unter Linux/Python 3.14.10 bestanden** (6,76 Sekunden), einschließlich MCP-stdio-Unterprozess und 12 Installer-Tests. Testlauf ohne Netzwerkzugriff. ShellCheck meldet keine Befunde im Bash-Skript.
 - Compose-Konfiguration durch Docker Compose v5.1.3 validiert; keine Portfreigaben, Benutzer 10001:10001 und Read-only-Dateisystem bestätigt. Fehlendes IMAP_PASSWORD wird abgewiesen. Nur synthetische Testwerte verwendet.
 - Build und Testlauf über die lokale Podman-/WSL-Umgebung, nicht über den RHEL-Zielhost. Wegen eines lokalen WSL-cgroup-Problems wurde ausschließlich beim lokalen Test `--cgroups=disabled` verwendet; Ressourcenlimits aus Compose sind dort nicht verifiziert. Die Zielkonfiguration behält ihre Limits und benötigt keine Abschaltung von cgroups oder SELinux.
 
