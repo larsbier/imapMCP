@@ -1,0 +1,33 @@
+services:
+  imap-mcp:
+    build:
+      context: .
+      target: runtime
+    image: imap-mcp-tunnel:local
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1.0
+    environment:
+      CONTROL_PLANE_API_KEY: ${CONTROL_PLANE_API_KEY:?Set the runtime key in the shell environment}
+      CONTROL_PLANE_TUNNEL_ID: ${CONTROL_PLANE_TUNNEL_ID:?Set the tunnel ID in the shell environment}
+      IMAP_HOST: ${IMAP_HOST:?Set the IMAP hostname}
+      IMAP_USERNAME: ${IMAP_USERNAME:?Set the IMAP username}
+      IMAP_PASSWORD: ${IMAP_PASSWORD:?Set the IMAP app password in the shell environment}
+      IMAP_PORT: ${IMAP_PORT:-993}
+      IMAP_TIMEOUT: ${IMAP_TIMEOUT:-20}
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    # Deliberately no published ports, host network, bind mounts or Docker socket.

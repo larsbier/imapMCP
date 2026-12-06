@@ -1,0 +1,11 @@
+# Allowlist: secrets, .git, local environments and scratch files never enter the build.
+**
+!Dockerfile
+!pyproject.toml
+!requirements-tested.txt
+!src/
+!src/**
+!tests/
+!tests/**
+**/__pycache__/
+**/*.pyc

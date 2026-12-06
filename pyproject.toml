@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "imap-readonly-mcp"
+version = "0.1.0"
+description = "Local, read-only IMAPS MCP server"
+requires-python = ">=3.11"
+dependencies = ["mcp>=1.26,<2"]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[project.scripts]
+imap-mcp = "imap_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
