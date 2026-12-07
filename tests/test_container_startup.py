@@ -1,0 +1,55 @@
+"""Start the real tunnel binary with the Dockerfile CMD, without external access."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import time
+from urllib.error import URLError
+from urllib.request import urlopen
+
+import pytest
+
+TUNNEL_CLIENT = shutil.which('tunnel-client')
+pytestmark = pytest.mark.skipif(os.name == 'nt' or not TUNNEL_CLIENT, reason='Linux tunnel image required')
+
+
+def test_dockerfile_command_starts_tunnel_health_listener(tmp_path):
+    dockerfile = Path(__file__).resolve().parents[1] / 'Dockerfile'
+    # Read the production command, so the test catches incompatible flag pairs.
+    command = next(json.loads(line[4:]) for line in dockerfile.read_text().splitlines() if line.startswith('CMD '))
+    health_url = tmp_path / 'health.url'
+    command.extend(['--health.listen-addr', '127.0.0.1:0', '--health.url-file', str(health_url)])
+    env = {
+        'PATH': os.environ['PATH'], 'HOME': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1',
+        'CONTROL_PLANE_API_KEY': 'synthetic-startup-test-key',
+        'CONTROL_PLANE_TUNNEL_ID': 'tunnel_0123456789abcdef0123456789abcdef',
+        # No OpenAI connection, even if the tests are run with network enabled.
+        'CONTROL_PLANE_BASE_URL': 'https://127.0.0.1:1',
+    }
+    log_path = tmp_path / 'tunnel.log'
+    with log_path.open('w') as log:
+        process = subprocess.Popen([TUNNEL_CLIENT, *command], env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 10
+            while process.poll() is None and time.monotonic() < deadline:
+                if health_url.exists():
+                    address = health_url.read_text().strip()
+                    assert address.startswith('http://127.0.0.1:')
+                    try:
+                        with urlopen(address + '/healthz', timeout=1) as response:
+                            assert response.status == 200
+                        assert process.poll() is None
+                        return
+                    except (URLError, TimeoutError):
+                        pass
+                time.sleep(0.05)
+            pytest.fail('Production tunnel command did not start: ' + log_path.read_text())
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)

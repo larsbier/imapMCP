@@ -20,10 +20,10 @@ USER 10001:10001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=3).close()"]
 ENTRYPOINT ["/usr/local/bin/tunnel-client"]
-CMD ["run", "--mcp.command", "python -m imap_mcp.server", "--health.listen-addr", "127.0.0.1:8080", "--log.level", "warn"]
+CMD ["run", "--mcp.command", "python -m imap_mcp.server", "--health.listen-addr", "127.0.0.1:8080", "--log.level", "warn", "--log.format", "json"]
 
 FROM runtime AS test
 COPY tests/ ./tests/
-COPY install.sh compose.yaml ./
+COPY install.sh compose.yaml Dockerfile ./
 ENTRYPOINT ["python", "-m", "pytest"]
 CMD ["-q", "-p", "no:cacheprovider"]

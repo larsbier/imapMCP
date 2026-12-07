@@ -44,6 +44,8 @@ Diese Befehle fragen keine Zugangsdaten ab und verwalten ausschließlich den bes
 
 Nach einem Neustart startet der Container über `unless-stopped`, sofern Docker selbst startet und der Container nicht zuvor bewusst gestoppt wurde. Ein Healthcheck allein startet einen ungesunden Container nicht neu. Kein `docker compose config` ohne `--quiet` mit gesetzten Secrets verwenden: es würde aufgelöste Werte ausgeben.
 
+Falls ein älteres Image mit `log level requires 'struct-text' or 'json' log format` neu startet: `git pull --ff-only` und anschließend `./install.sh` ausführen. Der korrigierte Startbefehl setzt neben `--log.level warn` auch `--log.format json`. Ein bloßes `restart` übernimmt keinen geänderten Image-Startbefehl; der Container muss aus dem neu gebauten Image neu erstellt werden.
+
 ## 4. Tests ohne echte Zugangsdaten
 
 ```bash
@@ -52,6 +54,8 @@ docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,size=64m imap-
 ```
 
 Die Installer-Tests ersetzen Docker durch ein Testprogramm und prüfen Eingaben, unveränderte Sonderzeichen in Passwörtern, Abbruch, Fehler bei Build/Tunnelprüfung/Start, Arbeitsverzeichnisse mit Leerzeichen und Verwaltungsbefehle ohne erneute Eingabe. Ausschließlich synthetische Zugangsdaten. Das temporäre Testverzeichnis muss ausführbar sein, damit das simulierte Docker-Programm gestartet werden kann; der produktive Compose-Container behält `/tmp` mit `noexec`.
+
+Ein zusätzlicher Container-Test liest den produktiven CMD direkt aus dem Dockerfile, startet damit den echten Tunnel-Client und prüft dessen lokale `/healthz`-Antwort. Eine ausschließlich lokale, nicht erreichbare Control-Plane-Adresse verhindert externe Verbindungen. Damit werden ungültige Kombinationen von Startoptionen erkannt. Dieser Test prüft den Prozessstart, nicht die Tunnel-Authentifizierung oder `/readyz` gegen OpenAI.
 
 ## 5. In ChatGPT verbinden
 
@@ -71,3 +75,5 @@ Lokal verifiziert am 06.12.2026:
 - Build und Testlauf über die lokale Podman-/WSL-Umgebung, nicht über den RHEL-Zielhost. Wegen eines lokalen WSL-cgroup-Problems wurde ausschließlich beim lokalen Test `--cgroups=disabled` verwendet; Ressourcenlimits aus Compose sind dort nicht verifiziert. Die Zielkonfiguration behält ihre Limits und benötigt keine Abschaltung von cgroups oder SELinux.
 
 Kein Zugriff auf den Zielserver oder euren Workspace vorhanden. Kein Tunnel, API-Key oder Plugin wurde dort angelegt. Live-IMAP, Zielhost-Neustart und ChatGPT-Aufruf stehen deshalb noch aus.
+
+Nachprüfung am 07.12.2026 nach Korrektur des Log-Formats: **51 Linux-Tests bestanden** (15,28 Sekunden). Der neue Starttest bestätigt mit dem echten Tunnel-Client die lokale `/healthz`-Antwort für den korrigierten Dockerfile-Startbefehl, ohne Verbindung zu OpenAI oder einem echten Postfach.
