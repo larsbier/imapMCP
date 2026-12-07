@@ -1,6 +1,6 @@
 # Docker auf RHEL 9 hinter einer FRITZ!Box
 
-Der Tunnel-Client und der Python-IMAP-Server laufen in einem eigenen Container. Der Tunnel-Client startet den MCP-Server als lokalen stdio-Unterprozess. Bestehende Container bleiben unverändert. Kein Port wird auf dem Host veröffentlicht; die lokale Health-API bleibt im Container auf 127.0.0.1:8080.
+Der Tunnel-Client und der Python-IMAP-Server laufen im selben Container. Für Events und Tools spricht der Tunnel intern mit `127.0.0.1:8787/mcp`. Der Endpunkt verlangt den pro Containerstart erzeugten privaten Tunnel-Schlüssel. Die Health-API bleibt auf `127.0.0.1:8080`. Compose veröffentlicht keine Ports.
 
 Voraussetzungen: Docker Engine mit Compose v2 auf dem Zielhost, ausgehendes HTTPS zu api.openai.com:443 und ausgehendes IMAPS zum Mailprovider (normalerweise TCP 993). Keine FRITZ!Box-Portweiterleitung, kein DynDNS und kein öffentliches Zertifikat für den MCP-Server erforderlich. Für Build/Updates benötigt der Host zusätzlich Zugriff auf die Image-Registries und Python-Paketquellen. RHEL SELinux bleibt aktiviert; es werden keine Hostverzeichnisse eingebunden. Die Linux-Containerbasis ist Debian, der Host bleibt RHEL 9.
 
@@ -59,9 +59,20 @@ Ein zusätzlicher Container-Test liest den produktiven CMD direkt aus dem Docker
 
 ## 5. In ChatGPT verbinden
 
-Im vorgesehenen Workspace den Dialog für eigene MCP-Plugins öffnen, **Connection: Tunnel** wählen und den zugeordneten Tunnel auswählen. Die Oberfläche kann je nach Workspace abweichen. Bei diesem privaten stdio-Ziel gibt es keinen eigenen HTTP-/OAuth-Endpunkt: Zugriff wird über die authentifizierte Tunnel-Control-Plane und Workspace-/Plugin-Freigaben begrenzt. Keine öffentliche Freigabe und keine Freigabe für den ganzen Workspace als Standard.
+Das private Plugin **Lars TestMCP** nach dem Container-Update in ChatGPT neu scannen. Bei einer Ersteinrichtung **Verbindung → Tunnel** wählen. Der MCP-Server verwendet das bestehende Tunnel- und Workspace-Zugriffsmodell für ein einzelnes Postfach. Der Container kann einzelne Workspace-Mitglieder nicht unterscheiden. Plugin-Zugriff daher auf die zum Postfach berechtigten Personen begrenzen.
 
-Erst `list_folders(limit=5)`, dann eine eng begrenzte Suche und einen Nachrichtenabruf testen. Nach `fetch_message` in einem normalen Mailclient prüfen, dass die Nachricht ungelesen bleibt. Vollständig eingerichtet ist die Verbindung erst nach einem erfolgreichen ChatGPT-Toolaufruf. Der Tunnel bleibt während der Nutzung aktiv. Mailinhalte, die ChatGPT abruft, verlassen dabei den Server in Richtung OpenAI.
+Erst `list_folders(limit=5)`, dann eine Suche über mehrere Ordner und einen gezielten Anhang testen. Mailinhalte, die ChatGPT abruft, werden an OpenAI übergeben.
+
+Für den Event-Test muss euer Workspace MCP Events und ereignisgesteuerte Aufgaben zulassen. Einen Dot oder ChatGPT Work im Cloud-Modus verwenden. Nach dem Scan sollte unter den Plugin-Funktionen `email.received` erscheinen.
+
+1. Eine Regel für `email.received` in INBOX aktivieren, zunächst mit einer Testadresse als optionalem Absenderfilter. Den Dot für den Test nur die Nachrichtenkennung melden lassen.
+2. Eine neue Mail von dieser Adresse senden und sie sofort am Handy öffnen. Der Dot sollte einmal für die erhaltene UID aufwachen. Eine Mail von einer anderen Adresse sollte bei aktivem Filter keinen Lauf auslösen.
+3. Den Container mit `./install.sh stop` anhalten, eine weitere passende Mail senden und am Handy öffnen. Mit `./install.sh restart` starten. Die zweite UID sollte nachgeholt werden, die erste sollte keinen weiteren Lauf auslösen.
+4. Die Regel in ChatGPT stoppen und bestätigen, dass weitere Mails keine Läufe auslösen.
+
+Die erste Aktivierung beginnt bei der aktuellen UIDNEXT. Abos, UID-Stand und ausstehende IDs liegen im privaten Docker-Volume `imap-event-state`. Dazu gehören Callback-URLs und Signaturschlüssel, die nur für die Webhook-Zustellung verwendet werden. Das Volume bei normalen Updates behalten. Nach einer uneindeutigen Antwort kann der Container erneut zustellen, behält dabei aber dieselbe Event-ID. Die echte Verarbeitung im Dot ist separat zu prüfen.
+
+Für das Abonnement verifiziert der Container den signierten HTTPS-Callback. Standardmäßig sind `connectors.api.openai.com` und `connectors.api.openai.org` als Callback-Hosts erlaubt. Ausgehenden HTTPS-Zugriff auf den im Workspace verwendeten Host erlauben. Falls euer Workspace einen anderen Host verwendet, den bestätigten Host über `IMAP_EVENT_CALLBACK_HOSTS` vor dem Installationslauf setzen. Mit `IMAP_EVENTS_ENABLED=0 ./install.sh` kann der Container bei Bedarf im bisherigen stdio-Modus ohne Events laufen.
 
 ## Quellen und Grenzen
 
@@ -74,6 +85,6 @@ Lokal verifiziert am 06.12.2026:
 - Compose-Konfiguration durch Docker Compose v5.1.3 validiert; keine Portfreigaben, Benutzer 10001:10001 und Read-only-Dateisystem bestätigt. Fehlendes IMAP_PASSWORD wird abgewiesen. Nur synthetische Testwerte verwendet.
 - Build und Testlauf über die lokale Podman-/WSL-Umgebung, nicht über den RHEL-Zielhost. Wegen eines lokalen WSL-cgroup-Problems wurde ausschließlich beim lokalen Test `--cgroups=disabled` verwendet; Ressourcenlimits aus Compose sind dort nicht verifiziert. Die Zielkonfiguration behält ihre Limits und benötigt keine Abschaltung von cgroups oder SELinux.
 
-Kein Zugriff auf den Zielserver oder euren Workspace vorhanden. Kein Tunnel, API-Key oder Plugin wurde dort angelegt. Live-IMAP, Zielhost-Neustart und ChatGPT-Aufruf stehen deshalb noch aus.
-
 Nachprüfung am 07.12.2026 nach Korrektur des Log-Formats: **51 Linux-Tests bestanden** (15,28 Sekunden). Der neue Starttest bestätigt mit dem echten Tunnel-Client die lokale `/healthz`-Antwort für den korrigierten Dockerfile-Startbefehl, ohne Verbindung zu OpenAI oder einem echten Postfach.
+
+Suche, MIME-Teilabruf und Events wurden mit **60 Tests im Linux-Container** geprüft. Beide Startmodi verwenden den echten Tunnel-Client. Tests für die Event-Zustellung simulieren IMAP und den Webhook-Empfänger. Die Live-Prüfung mit dem Workspace und dem Dot folgt nach dem Update.

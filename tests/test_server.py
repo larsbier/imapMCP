@@ -15,7 +15,8 @@ def test_stdio_roundtrip_without_credentials():
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 result = await session.list_tools()
-                assert {t.name for t in result.tools} == {'list_folders', 'search_messages', 'fetch_message'}
+                assert {t.name for t in result.tools} == {
+                    'list_folders', 'search_messages', 'fetch_message', 'list_attachments', 'fetch_attachment'}
                 assert all(t.annotations.readOnlyHint for t in result.tools)
                 error = await session.call_tool('list_folders', {})
                 assert error.isError

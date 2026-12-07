@@ -25,9 +25,16 @@ services:
       IMAP_PASSWORD: ${IMAP_PASSWORD:?Set the IMAP app password in the shell environment}
       IMAP_PORT: ${IMAP_PORT:-993}
       IMAP_TIMEOUT: ${IMAP_TIMEOUT:-20}
+      IMAP_EVENTS_ENABLED: ${IMAP_EVENTS_ENABLED:-1}
+      IMAP_EVENT_CALLBACK_HOSTS: ${IMAP_EVENT_CALLBACK_HOSTS:-connectors.api.openai.com,connectors.api.openai.org}
+    volumes:
+      - imap-event-state:/var/lib/imap-mcp
     logging:
       driver: json-file
       options:
         max-size: "5m"
         max-file: "2"
     # Deliberately no published ports, host network, bind mounts or Docker socket.
+
+volumes:
+  imap-event-state:

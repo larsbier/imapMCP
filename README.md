@@ -1,6 +1,6 @@
 # IMAP Read-only MCP (Python)
 
-Lokaler MCP-Server für IMAP-Provider mit direktem TLS/IMAPS und Passwort- oder App-Passwort-Login. Kein HTTP-Endpunkt, kein SMTP und keine öffentliche Freigabe. Python >= 3.11; verifiziert mit Python 3.14 unter Windows. Bewusst MCP SDK v1 (`mcp<2`), damit keine ungeprüfte Migration auf die andere v2-API erfolgt.
+MCP-Server für IMAP-Provider mit direktem TLS und Passwort- oder App-Passwort-Login. Lokal über stdio und in Docker über einen privaten Secure MCP Tunnel. Python >= 3.11, mit MCP SDK v1. Für IMAP IDLE nutzt das Docker-Image Python 3.14.
 
 ## Lokale Einrichtung (PowerShell)
 
@@ -51,26 +51,34 @@ Generische stdio-Konfiguration für Clients, die diesen Aufbau unterstützen (ke
 | Tool | Parameter | Ausgabe |
 | --- | --- | --- |
 | `list_folders` | `limit=50`, maximal 100 | Unicode-Ordnernamen, `selectable`, Hinweis auf weitere Ergebnisse |
-| `search_messages` | `folder=INBOX`, optional `subject`, `sender`, `since=YYYY-MM-DD`, `unseen`, `limit=20` (max. 100) | UIDs absteigend, UIDVALIDITY, Anzahl und Kürzungshinweis |
-| `fetch_message` | `uid`, `uidvalidity` aus Suche, `folder=INBOX`, `max_bytes=65536` (max. 262144) | begrenzte Header, Plaintext (max. 20000 Zeichen), Kürzungshinweise |
+| `search_messages` | `folder=INBOX` oder `all_folders=true`, optional `subject`, `sender`, `recipient`, `since`, `until`, `text`, `unseen`, `limit=20` (max. 100), `cursor` | Absender, Empfänger, Betreff, IMAP-Empfangszeit in UTC, Ordner, Anhangsnamen und Kennungen sowie `next_cursor` |
+| `fetch_message` | `folder`, `uid`, `uidvalidity`, `max_bytes=65536` (max. 262144) | Kopfzeilen und Plaintext (max. 20000 Zeichen) mit explizitem Kürzungshinweis |
+| `list_attachments` | `folder`, `uid`, `uidvalidity`, optional `offset` und `limit` | Teilkennung, Dateiname, MIME-Typ, Größe laut IMAP und gegebenenfalls dekodierte Größe |
+| `fetch_attachment` | `folder`, `uid`, `uidvalidity`, `part_id` aus der Liste, optional `max_bytes` | Ein MIME-Teil als eingebettete MCP-Binärressource, maximal 2 MiB dekodiert |
 
-Beispiel: `search_messages(folder="INBOX", unseen=true, limit=5)`, danach `fetch_message(uid=123, uidvalidity="42", folder="INBOX")` mit den tatsächlich zurückgegebenen Werten. UIDs gelten nur zusammen mit Ordner und UIDVALIDITY. Die Reihenfolge entspricht UID-Vergabe, nicht zwingend dem Datum im E-Mail-Header. Suchfilter werden mit AND kombiniert; keine freien IMAP-Kommandos. Nicht-ASCII-Suchbegriffe benötigen UTF-8-SEARCH-Unterstützung des Providers.
+Mit `all_folders=true` sucht das Tool auch in „Gesendet“ und anderen auswählbaren Ordnern. Treffer sind nach Ordner gruppiert (INBOX zuerst), innerhalb des Ordners nach UID absteigend. Kopien in verschiedenen Ordnern haben eigene Kennungen. Für die nächste Seite `next_cursor` als `cursor` mit denselben Filtern übergeben. Neue Mails im bereits durchsuchten Bereich erscheinen bei einer neuen Suche. Das bisherige Feld `uids` bleibt für Einzelordner erhalten. `total` bezeichnet dort verbleibende Suchtreffer ab der aktuellen Cursorposition.
+
+`since` und `until` sind inklusive Kalenderdaten im Format YYYY-MM-DD. Maßgeblich ist das interne IMAP-Datum. `recipient` durchsucht To, `text` verwendet die Volltextsuche des Providers. Alle Filter werden mit AND kombiniert. Nicht-ASCII-Suchbegriffe benötigen beim Provider UTF-8-SEARCH.
+
+Für den Anhang zuerst Metadaten abfragen und dann die gewünschte `part_id` zusammen mit Ordner, UID und UIDVALIDITY übergeben. Bei Base64 oder Quoted-Printable zeigt die Liste die kodierte Größe an. Die exakte Dateigröße steht nach dem Dekodieren fest. Ob ChatGPT die eingebettete Ressource als PDF anzeigt oder einen Download anbietet, hängt von der Oberfläche ab und ist für diesen Workspace offen.
 
 ## Sicherheitsverhalten
 
-- Ausschließlich `IMAP4_SSL` mit `ssl.create_default_context()`: Zertifikatskette und Hostname werden geprüft, keine Abschaltoption, kein Klartext-Fallback. Port standardmäßig 993; Timeout 1–120 Sekunden je Socket-Operation.
-- Jede Operation baut eine eigene Verbindung auf. Zugriff auf Ordner durch `select(readonly=True)`, das in imaplib **EXAMINE** sendet. Nachrichten ausschließlich über **UID FETCH BODY.PEEK[]**: kein Setzen von `\\Seen`. Beim Aufräumen nur LOGOUT, niemals CLOSE oder EXPUNGE.
+- `IMAP4_SSL` prüft Zertifikatskette und Hostname über den Standard-TLS-Kontext. IMAPS-Port standardmäßig 993, Timeout 1–120 Sekunden je Socket-Operation.
+- IMAP-Ordner werden über **EXAMINE** geöffnet. Tools lesen über **UID FETCH BODY.PEEK** ohne `\\Seen` zu setzen. Der Event-Watcher hält bei aktiven Abos eine eigene Leseverbindung zu INBOX.
 - Keine Tools für Löschen, Verschieben, Flags, Upload oder Versand. Die MCP-Read-only-Annotation ist ein Hinweis; der Schutz wird im IMAP-Code umgesetzt. Providerseitig eingeschränkte Leserechte sind eine zusätzliche Absicherung.
-- Begrenzte Werkzeugergebnisse und partieller Nachrichtenabruf mit einem zusätzlichen Byte zur Erkennung einer Kürzung. Anhänge und HTML werden nicht ausgegeben, URLs nicht besucht und E-Mail-Anweisungen nicht ausgeführt. Die heruntergeladene MIME-Teilmenge kann dennoch HTML/Anhangsdaten enthalten, die lokal beim Parsen verworfen werden.
+- Die Suche liest ausgewählte Kopfzeilen und BODYSTRUCTURE. Der Textabruf lädt einen begrenzten Plaintext-Teil, der Anhangsabruf ausschließlich den gewählten Anhang. Bei HTML-only-Mails meldet das Texttool `has_plain_text=false`.
 - Mailinhalt bleibt nicht vertrauenswürdig und kann Prompt-Injection enthalten. Der MCP-Client muss ihn als Daten behandeln. Kein Logging von Zugangsdaten oder Nachrichten; Providerfehler werden durch allgemeine Fehlermeldungen ersetzt. Kein lokaler Nachrichten-Cache.
 
 ## Sichere Anbindung an ChatGPT
 
-Dieser Stand ist ein **lokaler stdio-Server** für einen entsprechenden MCP-Client. Für euren Server hinter einer FRITZ!Box ist der **Secure MCP Tunnel** vorgesehen: Der offizielle Tunnel-Client startet den Python-Server direkt als stdio-Unterprozess und kommuniziert ausgehend per HTTPS mit OpenAI. Dafür sind kein eigener HTTP-Endpunkt und keine Portfreigabe erforderlich. Verfügbarkeit und Freigabe hängen von den Platform-Tunnelrechten und dem ChatGPT-Workspace ab.
+Docker verwendet für Tools und MCP Events einen Streamable-HTTP-Endpunkt auf der Container-Loopback-Adresse. Der Secure MCP Tunnel authentifiziert den Aufruf am lokalen Endpunkt mit einem pro Start erzeugten Schlüssel. Die FRITZ!Box braucht keine Portfreigabe. Verfügbarkeit und Freigabe hängen von den Platform-Tunnelrechten und dem ChatGPT-Workspace ab.
 
 Die [Docker-Anleitung für RHEL 9](deploy/rhel9.md) beschreibt Installation und die Zuordnung zum Workspace. Auf dem Server im Repository einfach `./install.sh` ausführen: Das Skript fragt die Parameter ab (Secrets verdeckt), baut das Image, prüft den Tunnel und startet den Container über Docker Compose mit Bereitschaftsprüfung. Es speichert keine Zugangsdaten in Dateien. Mit `./install.sh status`, `logs`, `stop` oder `restart` lässt sich der bestehende Dienst ohne erneute Eingabe verwalten. Für Updates und neue Parameter erneut `./install.sh` ausführen.
 
-`Dockerfile` und `compose.yaml` verwenden einen eigenen Benutzer, ein schreibgeschütztes Dateisystem und keine veröffentlichten Ports. Der Tunnel nutzt authentifizierte Platform-Zugriffe; nur berechtigte Nutzer dürfen das Plugin verwenden. Der Server selbst unterscheidet keine Benutzer und bedient genau ein konfiguriertes Postfach. Der Zielserver und der Workspace wurden noch nicht eingerichtet.
+`Dockerfile` und `compose.yaml` verwenden einen eigenen Benutzer und ein schreibgeschütztes Dateisystem. Compose veröffentlicht keine Ports. Das Plugin greift über den authentifizierten Tunnel auf genau ein Postfach zu. In ChatGPT den Zugriff auf die für dieses Postfach berechtigten Personen begrenzen.
+
+Das Event `email.received` kann in einer aktivierten ChatGPT-Work- oder Dot-Regel für INBOX abonniert werden, optional mit einem Absenderfilter. In `data` stehen ausschließlich `folder`, `uid` und `uidvalidity`. IMAP IDLE weckt den Watcher, bei Providern ohne IDLE prüft er alle 30 Sekunden. In beiden Fällen holt er ab der gespeicherten UID nach, unabhängig von gelesen oder ungelesen. Die [Docker-Anleitung](deploy/rhel9.md#5-in-chatgpt-verbinden) enthält den Live-Test.
 
 Für eine alternative **öffentliche Server-URL ohne Secure MCP Tunnel** ist vor Inbetriebnahme eine gesonderte Erweiterung erforderlich:
 
@@ -84,7 +92,7 @@ Quellen, geprüft am 06.12.2026: [OpenAI: Custom MCP server](https://developers.
 
 ## Tests und offene Punkte
 
-Die Tests verwenden ausschließlich synthetische Daten und IMAP-Mocks. Zusätzlich startet ein Integrationstest den echten MCP-Server als stdio-Unterprozess, initialisiert ihn, prüft alle drei Tool-Schemata und den Fehler bei fehlender Konfiguration. Kein Test öffnet ein echtes Postfach.
+Die Tests verwenden synthetische Daten und IMAP-Mocks. Sie prüfen den stdio- und HTTP-Start, die Tool- und Event-Erkennung, signierte Webhooks, erneute Zustellung und die Fortsetzung ab dem UID-Stand.
 
 Verifiziert am 06.12.2026 unter Windows mit Python 3.14.2, MCP SDK 1.30.0 und pytest 9.2.0: **38 Tests bestanden** (3,40 Sekunden), `pip check`: **keine Abhängigkeitskonflikte**. Zusätzlich geprüft: `.env` und `.env.local` werden ignoriert, `.env.example` bleibt versionierbar. Der Projektordner enthielt zu Beginn nur `.git`; vorhandener Anwendungscode wurde nicht überschrieben.
 
@@ -99,5 +107,5 @@ Offen bzw. bewusst begrenzt:
 - Passwort-/App-Passwort-Login; OAuth-only-Provider benötigen eine spätere XOAUTH2-Erweiterung. Daher kein Anspruch, jeden Provider unverändert zu unterstützen.
 - Große LIST-/SEARCH-Antworten werden vom Provider zunächst vollständig empfangen; das Ausgabelimit ist keine serverseitige Pagination. imaplib besitzt zusätzlich ein Zeilenlimit. Für sehr große Postfächer wären ESEARCH/Pagination und weitere Ressourcenlimits zu ergänzen.
 - Modified UTF-7 für Ordner; besondere Provider-Erweiterungen und ungewöhnliche LIST-Antworten können Anpassungen benötigen. Keine UTF8=ACCEPT-Verhandlung.
-- Partieller MIME-Abruf kann unvollständigen oder leeren Text liefern. HTML-only-Mails bleiben ohne Text; kein Anhangsdownload, kein HTML-Rendering. Bei Bedarf bis zum festen Maximum erneut abrufen.
-- SDK v1 ist die explizit begrenzte Wartungslinie. Migration auf v2, öffentlicher HTTP-Transport und eigener OAuth-Server sind nicht Bestandteil dieses MVP. Die vorbereitete Docker-Tunnel-Anbindung benötigt noch einen Ende-zu-Ende-Test auf dem Zielserver und in ChatGPT.
+- Ein UIDVALIDITY-Wechsel setzt die Event-Basis für INBOX neu. Bereits vor dem Nachholen endgültig aus INBOX entfernte Nachrichten können fehlen. Bei unklarer Webhook-Zustellung kann ein Event mit derselben ID erneut eintreffen.
+- Der Live-Test für neue Tools und Event-Zustellung im Workspace steht aus. Der Event-Adapter verwendet das in der [OpenAI-Dokumentation](https://developers.openai.com/plugins/build/mcp-events) beschriebene Streamable-HTTP-Verfahren mit `initialize`.
